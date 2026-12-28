@@ -1,320 +1,307 @@
-
 import 'package:flutter/material.dart';
-import '../services/transaction_service.dart';
 
+import '../config/app_config.dart';
+import '../models/transaction.dart';
+import '../services/api_exception.dart';
+import '../services/transaction_service.dart';
+import '../utils/formatters.dart';
+import '../widgets/empty_view.dart';
+import '../widgets/error_view.dart';
+import '../widgets/loading_view.dart';
+import '../widgets/logout_button.dart';
+import 'transaction_detail_screen.dart';
+
+/// Halaman riwayat transaksi: `ListView.builder` + pull-to-refresh +
+/// pagination, lalu tap untuk membuka halaman detail.
 class TransactionScreen extends StatefulWidget {
-  const TransactionScreen({super.key});
+  const TransactionScreen({super.key, this.transactionService});
+
+  final TransactionService? transactionService;
 
   @override
-  State<TransactionScreen> createState() =>
-      _TransactionScreenState();
+  State<TransactionScreen> createState() => _TransactionScreenState();
 }
 
 class _TransactionScreenState extends State<TransactionScreen> {
-  final TransactionService service = TransactionService();
+  late final TransactionService _service =
+      widget.transactionService ?? TransactionService();
 
-  List<Map<String, dynamic>> transactions = [];
+  final ScrollController _scrollController = ScrollController();
+  final List<Transaction> _transactions = [];
 
-  bool isLoading = true;
-  String? errorMessage;
+  int _page = 1;
+  int _total = 0;
+  bool _hasMore = false;
+  bool _isLoading = true;
+  bool _isLoadingMore = false;
+  String? _errorMessage;
 
   @override
   void initState() {
     super.initState();
-    loadTransactions();
+    _scrollController.addListener(_onScroll);
+    _loadFirstPage();
   }
 
-  Future<void> loadTransactions() async {
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  void _onScroll() {
+    if (!_scrollController.hasClients) {
+      return;
+    }
+
+    final position = _scrollController.position;
+
+    if (position.pixels >= position.maxScrollExtent - 200) {
+      _loadMore();
+    }
+  }
+
+  Future<void> _loadFirstPage() async {
     setState(() {
-      isLoading = true;
-      errorMessage = null;
+      _isLoading = true;
+      _errorMessage = null;
     });
 
     try {
-      final data = await service.getTransactions();
+      final result = await _service.fetchTransactions(
+        page: 1,
+        limit: AppConfig.pageSize,
+      );
 
-      if (!mounted) return;
+      if (!mounted) {
+        return;
+      }
 
       setState(() {
-        transactions = data;
-        isLoading = false;
+        _transactions
+          ..clear()
+          ..addAll(result.items);
+        _page = result.page;
+        _total = result.total;
+        _hasMore = result.hasMore;
+        _isLoading = false;
       });
-    } catch (e) {
-      if (!mounted) return;
+    } on ApiException catch (error) {
+      if (!mounted) {
+        return;
+      }
 
       setState(() {
-        errorMessage = e.toString();
-        isLoading = false;
+        _errorMessage = error.message;
+        _isLoading = false;
       });
     }
   }
 
-  String formatRupiah(dynamic value) {
-    final number = double.tryParse(value.toString()) ?? 0;
-    final formatted = number.toStringAsFixed(0);
+  Future<void> _loadMore() async {
+    if (_isLoading || _isLoadingMore || !_hasMore) {
+      return;
+    }
 
-    final result = formatted.replaceAllMapped(
-      RegExp(r'\B(?=(\d{3})+(?!\d))'),
-      (match) => '.',
+    setState(() => _isLoadingMore = true);
+
+    try {
+      final result = await _service.fetchTransactions(
+        page: _page + 1,
+        limit: AppConfig.pageSize,
+      );
+
+      if (!mounted) {
+        return;
+      }
+
+      setState(() {
+        _transactions.addAll(result.items);
+        _page = result.page;
+        _total = result.total;
+        _hasMore = result.hasMore;
+        _isLoadingMore = false;
+      });
+    } on ApiException catch (error) {
+      if (!mounted) {
+        return;
+      }
+
+      setState(() => _isLoadingMore = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Gagal memuat halaman berikutnya: ${error.message}'),
+          backgroundColor: Colors.red,
+        ),
+      );
+    }
+  }
+
+  Future<void> _openDetail(Transaction transaction) async {
+    final changed = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute<bool>(
+        builder: (context) =>
+            TransactionDetailScreen(transactionId: transaction.id),
+      ),
     );
 
-    return 'Rp$result';
-  }
-
-  String formatDate(dynamic value) {
-    try {
-      final date = DateTime.parse(value.toString());
-
-      return '${date.day.toString().padLeft(2, '0')}/'
-          '${date.month.toString().padLeft(2, '0')}/'
-          '${date.year} '
-          '${date.hour.toString().padLeft(2, '0')}:'
-          '${date.minute.toString().padLeft(2, '0')}';
-    } catch (_) {
-      return value.toString();
+    if (changed == true && mounted) {
+      await _loadFirstPage();
     }
   }
 
-  Widget buildSummaryCard(
-    String title,
-    String value,
-    IconData icon,
-    Color color,
-  ) {
-    return Expanded(
-      child: Card(
-        child: Padding(
-          padding: const EdgeInsets.all(14),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Icon(icon, color: color, size: 25),
-              const SizedBox(height: 10),
-              Text(
-                title,
-                style: const TextStyle(
-                  color: Colors.grey,
-                  fontSize: 12,
-                ),
-              ),
-              const SizedBox(height: 5),
-              Text(
-                value,
-                style: const TextStyle(
-                  fontWeight: FontWeight.bold,
-                  fontSize: 16,
-                ),
-              ),
-            ],
-          ),
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text(
+          'Riwayat Transaksi',
+          style: TextStyle(fontWeight: FontWeight.bold),
         ),
+        actions: const [LogoutButton()],
+      ),
+      body: _buildBody(),
+    );
+  }
+
+  Widget _buildBody() {
+    if (_isLoading && _transactions.isEmpty) {
+      return const LoadingView(message: 'Memuat transaksi...');
+    }
+
+    if (_errorMessage != null && _transactions.isEmpty) {
+      return ErrorView(
+        title: 'Gagal memuat transaksi',
+        message: _errorMessage!,
+        onRetry: _loadFirstPage,
+      );
+    }
+
+    if (_transactions.isEmpty) {
+      return RefreshIndicator(
+        onRefresh: _loadFirstPage,
+        child: ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          children: const [
+            SizedBox(height: 80),
+            EmptyView(
+              icon: Icons.receipt_long_outlined,
+              title: 'Belum ada transaksi',
+              subtitle:
+                  'Transaksi yang dibuat lewat halaman Keranjang POS '
+                  'akan muncul di sini.',
+            ),
+          ],
+        ),
+      );
+    }
+
+    return RefreshIndicator(
+      onRefresh: _loadFirstPage,
+      child: ListView.builder(
+        controller: _scrollController,
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+        itemCount: _transactions.length + 2,
+        itemBuilder: (context, index) {
+          if (index == 0) {
+            return Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: Text(
+                'Total $_total transaksi tersimpan',
+                style: const TextStyle(color: Colors.grey, fontSize: 12),
+              ),
+            );
+          }
+
+          if (index == _transactions.length + 1) {
+            return _buildFooter();
+          }
+
+          final transaction = _transactions[index - 1];
+
+          return _TransactionCard(
+            transaction: transaction,
+            onTap: () => _openDetail(transaction),
+          );
+        },
       ),
     );
   }
 
-  Widget buildTransactionCard(
-    Map<String, dynamic> transaction,
-  ) {
-    final details = List<Map<String, dynamic>>.from(
-      transaction['details'] ?? [],
+  Widget _buildFooter() {
+    if (_isLoadingMore) {
+      return const Padding(
+        padding: EdgeInsets.symmetric(vertical: 16),
+        child: Center(
+          child: SizedBox(
+            width: 24,
+            height: 24,
+            child: CircularProgressIndicator(strokeWidth: 2.5),
+          ),
+        ),
+      );
+    }
+
+    if (_hasMore) {
+      return Center(
+        child: TextButton(
+          onPressed: _loadMore,
+          child: const Text('Muat lebih banyak'),
+        ),
+      );
+    }
+
+    return const SizedBox(height: 8);
+  }
+}
+
+/// Kartu satu transaksi.
+class _TransactionCard extends StatelessWidget {
+  const _TransactionCard({required this.transaction, required this.onTap});
+
+  final Transaction transaction;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final itemCount = transaction.items.fold<int>(
+      0,
+      (sum, item) => sum + item.quantity,
     );
 
     return Card(
-      margin: const EdgeInsets.only(bottom: 12),
-      child: ExpansionTile(
+      margin: const EdgeInsets.only(bottom: 10),
+      child: ListTile(
+        onTap: onTap,
         leading: CircleAvatar(
           backgroundColor: Colors.deepPurple.shade50,
           child: const Icon(
             Icons.receipt_long,
             color: Colors.deepPurple,
+            size: 20,
           ),
         ),
         title: Text(
-          'Transaksi #${transaction['id']}',
-          style: const TextStyle(
-            fontWeight: FontWeight.bold,
-          ),
+          'Transaksi #${transaction.id}',
+          style: const TextStyle(fontWeight: FontWeight.w600),
         ),
         subtitle: Text(
-          '${transaction['cashier_name'] ?? 'Kasir'} • '
-          '${formatDate(transaction['transaction_date'])}',
+          '${transaction.cashierName} • '
+          '${Formatters.dateTime(transaction.transactionDate)}\n'
+          '$itemCount item terjual',
+          style: const TextStyle(fontSize: 12),
         ),
+        isThreeLine: true,
         trailing: Text(
-          formatRupiah(transaction['total']),
+          Formatters.rupiah(transaction.total),
           style: const TextStyle(
             fontWeight: FontWeight.bold,
             color: Colors.green,
           ),
         ),
-        children: [
-          const Divider(),
-
-          ...details.map((item) {
-            return ListTile(
-              dense: true,
-              title: Text(
-                item['product_name']?.toString() ?? '-',
-              ),
-              subtitle: Text(
-                '${item['quantity']} × '
-                '${formatRupiah(item['price'])}',
-              ),
-              trailing: Text(
-                formatRupiah(item['subtotal']),
-              ),
-            );
-          }),
-
-          const Divider(),
-
-          Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              children: [
-                _detailRow(
-                  'Total',
-                  formatRupiah(transaction['total']),
-                ),
-                _detailRow(
-                  'Pembayaran',
-                  formatRupiah(transaction['payment']),
-                ),
-                _detailRow(
-                  'Kembalian',
-                  formatRupiah(transaction['change_amount']),
-                ),
-              ],
-            ),
-          ),
-        ],
       ),
-    );
-  }
-
-  Widget _detailRow(String label, String value) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 5),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          Text(label),
-          Text(
-            value,
-            style: const TextStyle(
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final totalSales = transactions.fold<double>(
-      0,
-      (sum, item) =>
-          sum + (double.tryParse(item['total'].toString()) ?? 0),
-    );
-
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Riwayat Transaksi'),
-        actions: [
-          IconButton(
-            onPressed: loadTransactions,
-            icon: const Icon(Icons.refresh),
-            tooltip: 'Muat ulang',
-          ),
-        ],
-      ),
-      body: isLoading
-          ? const Center(
-              child: CircularProgressIndicator(),
-            )
-          : errorMessage != null
-              ? Center(
-                  child: Padding(
-                    padding: const EdgeInsets.all(24),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Icon(
-                          Icons.error_outline,
-                          size: 50,
-                          color: Colors.red,
-                        ),
-                        const SizedBox(height: 12),
-                        const Text(
-                          'Gagal memuat transaksi',
-                          style: TextStyle(
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-                        Text(
-                          errorMessage!,
-                          textAlign: TextAlign.center,
-                        ),
-                        const SizedBox(height: 16),
-                        ElevatedButton(
-                          onPressed: loadTransactions,
-                          child: const Text('Coba Lagi'),
-                        ),
-                      ],
-                    ),
-                  ),
-                )
-              : RefreshIndicator(
-                  onRefresh: loadTransactions,
-                  child: ListView(
-                    padding: const EdgeInsets.all(16),
-                    children: [
-                      Row(
-                        children: [
-                          buildSummaryCard(
-                            'Jumlah Transaksi',
-                            '${transactions.length}',
-                            Icons.receipt,
-                            Colors.deepPurple,
-                          ),
-                          buildSummaryCard(
-                            'Total Penjualan',
-                            formatRupiah(totalSales),
-                            Icons.payments,
-                            Colors.green,
-                          ),
-                        ],
-                      ),
-
-                      const SizedBox(height: 20),
-
-                      const Text(
-                        'Daftar Transaksi',
-                        style: TextStyle(
-                          fontSize: 18,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-
-                      const SizedBox(height: 12),
-
-                      if (transactions.isEmpty)
-                        const Padding(
-                          padding: EdgeInsets.all(30),
-                          child: Center(
-                            child: Text(
-                              'Belum ada transaksi',
-                            ),
-                          ),
-                        )
-                      else
-                        ...transactions.map(
-                          (item) => buildTransactionCard(item),
-                        ),
-                    ],
-                  ),
-                ),
     );
   }
 }

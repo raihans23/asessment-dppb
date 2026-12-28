@@ -1,54 +1,65 @@
-
-import 'dart:convert';
-import 'package:http/http.dart' as http;
-
 import '../config/app_config.dart';
+import '../models/distribution.dart';
+import '../models/paged_result.dart';
+import 'api_client.dart';
 
+/// Semua pemanggilan API untuk resource distribusi stok.
 class DistributionService {
-  final String baseUrl =
-      '${AppConfig.baseUrl}/distribution.php';
+  DistributionService({ApiClient? client})
+    : _client = client ?? ApiClient.instance;
 
-  Future<Map<String, dynamic>> getData() async {
-    final response = await http.get(Uri.parse(baseUrl));
+  final ApiClient _client;
 
-    final result = jsonDecode(response.body);
+  /// `GET /distributions.php` (list + pagination).
+  Future<PagedResult<Distribution>> fetchDistributions({
+    int page = 1,
+    int limit = AppConfig.pageSize,
+  }) async {
+    final result = await _client.get(
+      '/distributions.php',
+      query: {'page': '$page', 'limit': '$limit'},
+    );
 
-    if (response.statusCode == 200 &&
-        result['success'] == true) {
-      return Map<String, dynamic>.from(result['data']);
-    }
-
-    throw Exception(
-      result['message'] ?? 'Gagal mengambil data distribusi',
+    return PagedResult<Distribution>.fromApiResponse(
+      result.dataList,
+      result.meta,
+      Distribution.fromJson,
     );
   }
 
-  Future<void> distribute({
-    required int managerId,
-    required int cashierId,
-    required int productId,
-    required int quantity,
-  }) async {
-    final response = await http.post(
-      Uri.parse(baseUrl),
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: jsonEncode({
-        'manager_id': managerId,
-        'cashier_id': cashierId,
-        'product_id': productId,
-        'quantity': quantity,
-      }),
+  /// `GET /distributions.php?id=` (detail).
+  Future<Distribution> fetchDistribution(int id) async {
+    final result = await _client.get(
+      '/distributions.php',
+      query: {'id': '$id'},
     );
 
-    final result = jsonDecode(response.body);
+    return Distribution.fromJson(result.dataMap);
+  }
 
-    if (response.statusCode != 201 ||
-        result['success'] != true) {
-      throw Exception(
-        result['message'] ?? 'Distribusi gagal',
-      );
-    }
+  /// `POST /distributions.php` (tambah).
+  Future<Distribution> createDistribution(Distribution distribution) async {
+    final result = await _client.post(
+      '/distributions.php',
+      body: distribution.toJson(),
+    );
+
+    return Distribution.fromJson(result.dataMap);
+  }
+
+  /// `PUT /distributions.php?id=` (ubah).
+  Future<Distribution> updateDistribution(Distribution distribution) async {
+    final result = await _client.put(
+      '/distributions.php',
+      query: {'id': '${distribution.id}'},
+      body: distribution.toJson(),
+    );
+
+    return Distribution.fromJson(result.dataMap);
+  }
+
+  /// `DELETE /distributions.php?id=` (hapus).
+  Future<void> deleteDistribution(int id) async {
+    await _client.delete('/distributions.php', query: {'id': '$id'});
   }
 }

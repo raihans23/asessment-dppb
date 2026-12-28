@@ -1,362 +1,214 @@
+import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../config/app_config.dart';
 import '../models/product.dart';
+import '../services/api_exception.dart';
 import '../services/product_service.dart';
+import '../utils/app_routes.dart';
+import '../widgets/empty_view.dart';
+import '../widgets/error_view.dart';
+import '../widgets/loading_view.dart';
+import '../widgets/logout_button.dart';
 import '../widgets/product_card.dart';
+import 'product_detail_screen.dart';
+import 'product_form_screen.dart';
 
+/// Halaman daftar produk: `ListView.builder` + pencarian + pull-to-refresh
+/// + infinite scroll (pagination dari API).
 class ProductScreen extends StatefulWidget {
-  const ProductScreen({super.key});
+  const ProductScreen({super.key, this.productService});
+
+  final ProductService? productService;
 
   @override
   State<ProductScreen> createState() => _ProductScreenState();
 }
 
 class _ProductScreenState extends State<ProductScreen> {
+  late final ProductService _service =
+      widget.productService ?? ProductService();
 
-  final ProductService service = ProductService();
+  final ScrollController _scrollController = ScrollController();
+  final TextEditingController _searchController = TextEditingController();
 
-  List<Product> products = [];
+  final List<Product> _products = [];
 
-  bool isLoading = false;
-
-  final TextEditingController nameController =
-      TextEditingController();
-
-  final TextEditingController skuController =
-      TextEditingController();
-
-  final TextEditingController descriptionController =
-      TextEditingController();
-
-  final TextEditingController priceController =
-      TextEditingController();
-
-  final TextEditingController stockController =
-      TextEditingController();
-
-  final TextEditingController minStockController =
-      TextEditingController(text: '5');
-
-  final TextEditingController searchController =
-      TextEditingController();
-
-  int? selectedCategory;
+  Timer? _debounce;
+  int _page = 1;
+  int _total = 0;
+  bool _hasMore = false;
+  bool _isLoading = true;
+  bool _isLoadingMore = false;
+  String? _errorMessage;
+  String _search = '';
 
   @override
   void initState() {
     super.initState();
-    loadProducts();
+    _scrollController.addListener(_onScroll);
+    _loadFirstPage();
   }
 
   @override
   void dispose() {
-    nameController.dispose();
-    skuController.dispose();
-    descriptionController.dispose();
-    priceController.dispose();
-    stockController.dispose();
-    minStockController.dispose();
-    searchController.dispose();
+    _debounce?.cancel();
+    _scrollController.dispose();
+    _searchController.dispose();
     super.dispose();
   }
 
-  // GET DATA PRODUK
-  Future<void> loadProducts({String search = ''}) async {
+  void _onScroll() {
+    if (!_scrollController.hasClients) {
+      return;
+    }
+
+    final position = _scrollController.position;
+
+    if (position.pixels >= position.maxScrollExtent - 200) {
+      _loadMore();
+    }
+  }
+
+  void _onSearchChanged(String value) {
+    _debounce?.cancel();
+    _debounce = Timer(const Duration(milliseconds: 400), () {
+      _loadFirstPage(search: value);
+    });
+  }
+
+  Future<void> _loadFirstPage({String? search}) async {
+    final query = search ?? _search;
+
     setState(() {
-      isLoading = true;
+      _isLoading = true;
+      _errorMessage = null;
     });
 
     try {
-      final result = await service.getProducts(search: search);
+      final result = await _service.fetchProducts(
+        search: query,
+        page: 1,
+        limit: AppConfig.pageSize,
+      );
 
-      if (!mounted) return;
+      if (!mounted) {
+        return;
+      }
 
       setState(() {
-        products = result;
-        isLoading = false;
+        _search = query;
+        _products
+          ..clear()
+          ..addAll(result.items);
+        _page = result.page;
+        _total = result.total;
+        _hasMore = result.hasMore;
+        _isLoading = false;
       });
-    } catch (e) {
-      if (!mounted) return;
+    } on ApiException catch (error) {
+      if (!mounted) {
+        return;
+      }
 
       setState(() {
-        isLoading = false;
+        _errorMessage = error.message;
+        _isLoading = false;
       });
+    }
+  }
 
+  Future<void> _loadMore() async {
+    if (_isLoading || _isLoadingMore || !_hasMore) {
+      return;
+    }
+
+    setState(() => _isLoadingMore = true);
+
+    try {
+      final result = await _service.fetchProducts(
+        search: _search,
+        page: _page + 1,
+        limit: AppConfig.pageSize,
+      );
+
+      if (!mounted) {
+        return;
+      }
+
+      setState(() {
+        _products.addAll(result.items);
+        _page = result.page;
+        _total = result.total;
+        _hasMore = result.hasMore;
+        _isLoadingMore = false;
+      });
+    } on ApiException catch (error) {
+      if (!mounted) {
+        return;
+      }
+
+      setState(() => _isLoadingMore = false);
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Gagal memuat produk: $e')),
+        SnackBar(
+          content: Text('Gagal memuat halaman berikutnya: ${error.message}'),
+          backgroundColor: Colors.red,
+        ),
       );
     }
   }
 
-  // RESET FORM
-  void resetForm() {
-    nameController.clear();
-    skuController.clear();
-    descriptionController.clear();
-    priceController.clear();
-    stockController.clear();
-    minStockController.text = '5';
-    selectedCategory = null;
-  }
-
-  // FORM TAMBAH DAN EDIT
-  void showProductForm({Product? product}) {
-    final bool isEdit = product != null;
-
-    if (isEdit) {
-      nameController.text = product.name;
-      skuController.text = product.sku;
-      descriptionController.text = product.description;
-      priceController.text = product.price.toStringAsFixed(0);
-      stockController.text = product.stock.toString();
-      minStockController.text = product.minStock.toString();
-      selectedCategory = product.categoryId;
-    } else {
-      resetForm();
-    }
-
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      builder: (sheetContext) {
-        return StatefulBuilder(
-          builder: (context, setSheetState) {
-            return Padding(
-              padding: EdgeInsets.only(
-                left: 20,
-                right: 20,
-                top: 20,
-                bottom: MediaQuery.of(context).viewInsets.bottom + 20,
-              ),
-
-              child: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      isEdit ? 'Edit Produk' : 'Tambah Produk',
-                      style: const TextStyle(
-                        fontSize: 20,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-
-                    const SizedBox(height: 20),
-
-                    buildField(nameController, 'Nama Produk'),
-
-                    buildField(skuController, 'SKU'),
-
-                    buildField(descriptionController, 'Deskripsi'),
-
-                    buildField(
-                      priceController,
-                      'Harga',
-                      number: true,
-                    ),
-
-                    buildField(
-                      stockController,
-                      'Stok',
-                      number: true,
-                    ),
-
-                    buildField(
-                      minStockController,
-                      'Batas Minimum Stok',
-                      number: true,
-                    ),
-
-                    const SizedBox(height: 10),
-
-                    DropdownButtonFormField<int>(
-                      initialValue: selectedCategory,
-                      decoration: const InputDecoration(
-                        labelText: 'Kategori',
-                      ),
-                      items: const [
-                        DropdownMenuItem(
-                          value: 1,
-                          child: Text('Pakaian'),
-                        ),
-                        DropdownMenuItem(
-                          value: 2,
-                          child: Text('Elektronik'),
-                        ),
-                        DropdownMenuItem(
-                          value: 3,
-                          child: Text('Aksesoris'),
-                        ),
-                        DropdownMenuItem(
-                          value: 4,
-                          child: Text('Peralatan'),
-                        ),
-                        DropdownMenuItem(
-                          value: 5,
-                          child: Text('Sepatu'),
-                        ),
-                      ],
-                      onChanged: (value) {
-                        setSheetState(() {
-                          selectedCategory = value;
-                        });
-                      },
-                    ),
-
-                    const SizedBox(height: 20),
-
-                    SizedBox(
-                      width: double.infinity,
-                      child: ElevatedButton(
-                        onPressed: () async {
-                          if (nameController.text.trim().isEmpty ||
-                              skuController.text.trim().isEmpty ||
-                              priceController.text.trim().isEmpty ||
-                              stockController.text.trim().isEmpty) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                content: Text(
-                                  'Nama, SKU, harga, dan stok wajib diisi',
-                                ),
-                              ),
-                            );
-                            return;
-                          }
-
-                          final price = double.tryParse(
-                            priceController.text,
-                          );
-
-                          final stock = int.tryParse(
-                            stockController.text,
-                          );
-
-                          final minStock = int.tryParse(
-                            minStockController.text,
-                          );
-
-                          if (price == null ||
-                              price < 0 ||
-                              stock == null ||
-                              stock < 0 ||
-                              minStock == null ||
-                              minStock < 0) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                content: Text(
-                                  'Harga dan stok harus berupa angka valid',
-                                ),
-                              ),
-                            );
-                            return;
-                          }
-
-                          final newProduct = Product(
-                            id: product?.id ?? 0,
-                            categoryId: selectedCategory,
-                            name: nameController.text.trim(),
-                            sku: skuController.text.trim(),
-                            description: descriptionController.text.trim(),
-                            price: price,
-                            stock: stock,
-                            minStock: minStock,
-                          );
-
-                          try {
-                            if (isEdit) {
-                              await service.updateProduct(newProduct);
-                            } else {
-                              await service.addProduct(newProduct);
-                            }
-
-                            if (!mounted) return;
-
-                            Navigator.pop(sheetContext);
-
-                            resetForm();
-
-                            await loadProducts();
-
-                            if (!mounted) return;
-
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(
-                                content: Text(
-                                  isEdit
-                                      ? 'Produk berhasil diperbarui'
-                                      : 'Produk berhasil ditambahkan',
-                                ),
-                              ),
-                            );
-                          } catch (e) {
-                            if (!mounted) return;
-
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(
-                                content: Text('Gagal: $e'),
-                              ),
-                            );
-                          }
-                        },
-                        child: Text(
-                          isEdit ? 'Simpan Perubahan' : 'Tambah Produk',
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            );
-          },
-        );
-      },
+  Future<void> _openForm({Product? product}) async {
+    final saved = await Navigator.push<Product>(
+      context,
+      MaterialPageRoute<Product>(
+        builder: (context) => ProductFormScreen(product: product),
+      ),
     );
+
+    if (saved != null && mounted) {
+      await _loadFirstPage();
+    }
   }
 
-  Widget buildField(
-    TextEditingController controller,
-    String label, {
-    bool number = false,
-  }) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 12),
-      child: TextField(
-        controller: controller,
-        keyboardType: number
-            ? const TextInputType.numberWithOptions(decimal: true)
-            : TextInputType.text,
-        decoration: InputDecoration(
-          labelText: label,
+  Future<void> _openDetail(Product product) async {
+    final changed = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute<bool>(
+        builder: (context) => ProductDetailScreen(
+          product: product,
+          heroTag: 'product-list-${product.id}',
         ),
       ),
     );
+
+    if (changed == true && mounted) {
+      await _loadFirstPage();
+    }
   }
 
-  // DELETE PRODUK
-  Future<void> deleteProduct(int id) async {
-    final confirm = await showDialog<bool>(
+  Future<void> _deleteProduct(Product product) async {
+    final messenger = ScaffoldMessenger.of(context);
+
+    final confirmed = await showDialog<bool>(
       context: context,
-      builder: (context) {
+      builder: (dialogContext) {
         return AlertDialog(
-          title: const Text('Hapus Produk?'),
-          content: const Text(
-            'Apakah kamu yakin ingin menghapus produk ini?',
+          title: const Text('Hapus produk?'),
+          content: Text(
+            'Produk "${product.name}" akan dihapus permanen dari server.',
           ),
           actions: [
             TextButton(
-              onPressed: () {
-                Navigator.pop(context, false);
-              },
+              onPressed: () => Navigator.pop(dialogContext, false),
               child: const Text('Batal'),
             ),
             ElevatedButton(
-              onPressed: () {
-                Navigator.pop(context, true);
-              },
+              onPressed: () => Navigator.pop(dialogContext, true),
               style: ElevatedButton.styleFrom(
                 backgroundColor: Colors.red,
+                foregroundColor: Colors.white,
               ),
               child: const Text('Hapus'),
             ),
@@ -365,27 +217,32 @@ class _ProductScreenState extends State<ProductScreen> {
       },
     );
 
-    if (confirm != true) return;
+    if (confirmed != true) {
+      return;
+    }
 
     try {
-      await service.deleteProduct(id);
+      await _service.deleteProduct(product.id);
 
-      if (!mounted) return;
+      if (!mounted) {
+        return;
+      }
 
-      await loadProducts();
-
-      if (!mounted) return;
-
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Produk berhasil dihapus'),
-        ),
+      messenger.showSnackBar(
+        SnackBar(content: Text('Produk "${product.name}" berhasil dihapus')),
       );
-    } catch (e) {
-      if (!mounted) return;
 
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Gagal menghapus produk: $e')),
+      await _loadFirstPage();
+    } on ApiException catch (error) {
+      if (!mounted) {
+        return;
+      }
+
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text('Gagal menghapus produk: ${error.message}'),
+          backgroundColor: Colors.red,
+        ),
       );
     }
   }
@@ -398,75 +255,158 @@ class _ProductScreenState extends State<ProductScreen> {
           'Manajemen Produk',
           style: TextStyle(fontWeight: FontWeight.bold),
         ),
+        actions: [
+          IconButton(
+            tooltip: 'Katalog grid',
+            icon: const Icon(Icons.grid_view_rounded),
+            onPressed: () =>
+                Navigator.pushNamed(context, AppRoutes.productGrid),
+          ),
+          const LogoutButton(),
+        ],
       ),
-
       floatingActionButton: FloatingActionButton.extended(
-        onPressed: () => showProductForm(),
+        onPressed: () => _openForm(),
         icon: const Icon(Icons.add),
-        label: const Text('Tambah Produk'),
+        label: const Text('Tambah'),
       ),
-
-      body: Padding(
-        padding: const EdgeInsets.all(16),
-
-        child: Column(
-          children: [
-            TextField(
-              controller: searchController,
+      body: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+            child: TextField(
+              controller: _searchController,
+              textInputAction: TextInputAction.search,
               onChanged: (value) {
-                loadProducts(search: value);
+                setState(() {});
+                _onSearchChanged(value);
               },
               decoration: InputDecoration(
                 hintText: 'Cari nama produk atau SKU...',
                 prefixIcon: const Icon(Icons.search),
-                suffixIcon: IconButton(
-                  onPressed: () {
-                    searchController.clear();
-                    loadProducts();
-                  },
-                  icon: const Icon(Icons.close),
+                suffixIcon: _searchController.text.isEmpty
+                    ? null
+                    : IconButton(
+                        tooltip: 'Hapus pencarian',
+                        icon: const Icon(Icons.close),
+                        onPressed: () {
+                          _searchController.clear();
+                          setState(() {});
+                          _loadFirstPage(search: '');
+                        },
+                      ),
+              ),
+            ),
+          ),
+          if (!_isLoading && _errorMessage == null && _products.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 4, 20, 4),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  '$_total produk ditemukan',
+                  style: const TextStyle(color: Colors.grey, fontSize: 12),
                 ),
               ),
             ),
+          Expanded(child: _buildList()),
+        ],
+      ),
+    );
+  }
 
-            const SizedBox(height: 16),
+  Widget _buildList() {
+    if (_isLoading && _products.isEmpty) {
+      return const LoadingView(message: 'Memuat produk...');
+    }
 
-            Expanded(
-              child: isLoading
-                  ? const Center(
-                      child: CircularProgressIndicator(),
-                    )
-                  : products.isEmpty
-                      ? const Center(
-                          child: Text('Produk tidak ditemukan'),
-                        )
-                      : RefreshIndicator(
-                          onRefresh: () => loadProducts(
-                            search: searchController.text,
-                          ),
+    if (_errorMessage != null && _products.isEmpty) {
+      return ErrorView(
+        title: 'Gagal memuat produk',
+        message: _errorMessage!,
+        onRetry: _loadFirstPage,
+      );
+    }
 
-                          child: ListView.builder(
-                            itemCount: products.length,
-
-                            itemBuilder: (context, index) {
-                              final product = products[index];
-
-                              return ProductCard(
-                                product: product,
-
-                                onEdit: () {
-                                  showProductForm(product: product);
-                                },
-
-                                onDelete: () {
-                                  deleteProduct(product.id);
-                                },
-                              );
-                            },
-                          ),
-                        ),
+    if (_products.isEmpty) {
+      return RefreshIndicator(
+        onRefresh: _loadFirstPage,
+        child: ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          children: [
+            const SizedBox(height: 80),
+            EmptyView(
+              icon: Icons.inventory_2_outlined,
+              title: _search.isEmpty
+                  ? 'Belum ada produk'
+                  : 'Produk tidak ditemukan',
+              subtitle: _search.isEmpty
+                  ? 'Tekan tombol Tambah untuk menambahkan produk baru.'
+                  : 'Coba kata kunci lain atau tarik layar untuk memuat ulang.',
             ),
           ],
+        ),
+      );
+    }
+
+    return RefreshIndicator(
+      onRefresh: _loadFirstPage,
+      child: ListView.builder(
+        controller: _scrollController,
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 96),
+        itemCount: _products.length + 1,
+        itemBuilder: (context, index) {
+          if (index == _products.length) {
+            return _buildFooter();
+          }
+
+          final product = _products[index];
+
+          return ProductCard(
+            product: product,
+            heroTag: 'product-list-${product.id}',
+            onTap: () => _openDetail(product),
+            onEdit: () => _openForm(product: product),
+            onDelete: () => _deleteProduct(product),
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _buildFooter() {
+    if (_isLoadingMore) {
+      return const Padding(
+        padding: EdgeInsets.symmetric(vertical: 16),
+        child: Center(
+          child: SizedBox(
+            width: 24,
+            height: 24,
+            child: CircularProgressIndicator(strokeWidth: 2.5),
+          ),
+        ),
+      );
+    }
+
+    if (_hasMore) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        child: Center(
+          child: TextButton(
+            onPressed: _loadMore,
+            child: const Text('Muat lebih banyak'),
+          ),
+        ),
+      );
+    }
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 16),
+      child: Center(
+        child: Text(
+          'Semua $_total produk sudah ditampilkan',
+          style: const TextStyle(color: Colors.grey, fontSize: 12),
         ),
       ),
     );

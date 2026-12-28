@@ -1,42 +1,50 @@
+import '../utils/json_helpers.dart';
+
+/// Model produk. Dipakai untuk list, detail, katalog grid, dan stok kasir.
 class Product {
+  const Product({
+    required this.id,
+    this.categoryId,
+    this.categoryName,
+    required this.name,
+    required this.sku,
+    this.description = '',
+    required this.price,
+    required this.stock,
+    this.minStock = 0,
+    this.imageUrl,
+  });
+
   final int id;
   final int? categoryId;
+  final String? categoryName;
   final String name;
   final String sku;
   final String description;
   final double price;
   final int stock;
   final int minStock;
-  final String? categoryName;
+  final String? imageUrl;
 
-  Product({
-    required this.id,
-    this.categoryId,
-    required this.name,
-    required this.sku,
-    required this.description,
-    required this.price,
-    required this.stock,
-    required this.minStock,
-    this.categoryName,
-  });
+  /// Stok menipis jika berada di bawah atau sama dengan batas minimum.
+  bool get isLowStock => stock <= minStock;
 
   factory Product.fromJson(Map<String, dynamic> json) {
     return Product(
-      id: int.parse(json['id'].toString()),
-      categoryId: json['category_id'] == null
-          ? null
-          : int.parse(json['category_id'].toString()),
-      name: json['name'] ?? '',
-      sku: json['sku'] ?? '',
-      description: json['description'] ?? '',
-      price: double.parse(json['price'].toString()),
-      stock: int.parse(json['stock'].toString()),
-      minStock: int.parse(json['min_stock'].toString()),
-      categoryName: json['category_name'],
+      id: JsonHelpers.asInt(json['id']),
+      categoryId: JsonHelpers.asNullableInt(json['category_id']),
+      categoryName: JsonHelpers.asNullableString(json['category_name']),
+      name: JsonHelpers.asString(json['name']),
+      sku: JsonHelpers.asString(json['sku']),
+      description: JsonHelpers.asString(json['description']),
+      price: JsonHelpers.asDouble(json['price']),
+      stock: JsonHelpers.asInt(json['stock']),
+      minStock: JsonHelpers.asInt(json['min_stock']),
+      imageUrl: JsonHelpers.asNullableString(json['image_url']),
     );
   }
 
+  /// Payload untuk POST / PUT produk.
   Map<String, dynamic> toJson() {
     return {
       'category_id': categoryId,
@@ -46,6 +54,7 @@ class Product {
       'price': price,
       'stock': stock,
       'min_stock': minStock,
+      'image_url': imageUrl,
     };
   }
 }

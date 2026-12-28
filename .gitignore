@@ -46,3 +46,12 @@ app.*.map.json
 
 # Widget Preview related
 .widget_preview/
+
+# Konfigurasi rahasia: base URL API & kredensial database backend
+# Salin dari env.example.json / backend/config/config.example.php lalu isi.
+/env.json
+/env.*.json
+!/env.example.json
+!/env.device.example.json
+/backend/config/config.php
+
