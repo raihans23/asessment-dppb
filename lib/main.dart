@@ -12,6 +12,7 @@ import 'screens/splash_screen.dart';
 import 'screens/transaction_screen.dart';
 import 'utils/app_navigator.dart';
 import 'utils/app_routes.dart';
+import 'screens/manager_dashboard_screen.dart';
 
 void main() {
   runApp(const TransiStockApp());
@@ -38,6 +39,7 @@ class TransiStockApp extends StatelessWidget {
         AppRoutes.cart: (context) => const CartScreen(),
         AppRoutes.transactions: (context) => const TransactionScreen(),
         AppRoutes.distributions: (context) => const DistributionScreen(),
+        AppRoutes.managerDashboard: (context) => const ManagerDashboardScreen(),
       },
     );
   }

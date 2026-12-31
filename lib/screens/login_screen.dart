@@ -8,7 +8,7 @@ import '../utils/app_routes.dart';
 import '../utils/validators.dart';
 
 /// Halaman login: kirim username/email + password ke endpoint login,
-/// lalu simpan token di perangkat (lewat [AuthService]).
+/// lalu simpan token di perangkat (lewat [AuthService]) dan arahkan sesuai role.
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key, this.authService});
 
@@ -35,6 +35,20 @@ class _LoginScreenState extends State<LoginScreen> {
     super.dispose();
   }
 
+  String _resolveTargetRoute() {
+    // Sesuaikan nama getter/field role di AuthService (mis. currentUser?.role atau role).
+    final dynamic auth = _auth;
+    final String role = (auth.currentUser?.role ?? auth.role ?? '')
+        .toString()
+        .toLowerCase()
+        .trim();
+
+    if (role == 'manager') {
+      return AppRoutes.managerDashboard;
+    }
+    return AppRoutes.home;
+  }
+
   Future<void> _submit() async {
     FocusScope.of(context).unfocus();
 
@@ -54,9 +68,11 @@ class _LoginScreenState extends State<LoginScreen> {
         return;
       }
 
+      final targetRoute = _resolveTargetRoute();
+
       ScaffoldMessenger.of(context)
           .showSnackBar(const SnackBar(content: Text('Login berhasil')));
-      Navigator.pushReplacementNamed(context, AppRoutes.home);
+      Navigator.pushReplacementNamed(context, targetRoute);
     } on ApiException catch (error) {
       if (!mounted) {
         return;

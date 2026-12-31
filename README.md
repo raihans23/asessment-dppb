@@ -249,3 +249,12 @@ Cakupan test:
 - Referensi dokumentasi resmi: [Flutter docs](https://docs.flutter.dev/), [`http` package](https://pub.dev/packages/http), [`shared_preferences`](https://pub.dev/packages/shared_preferences), [Material 3 widgets](https://docs.flutter.dev/ui/widgets/material).
 - Gambar produk pada data seed memakai layanan placeholder publik `https://picsum.photos` (bukan aset milik proyek).
 - API dasar (produk, distribusi, transaksi) berasal dari proyek mata kuliah lain kelompok; endpoint login/token, refresh, pagination, dan CRUD lengkap ditambahkan di `backend/` dan dilaporkan ke dosen.
+
+## Perubahan Role Manager (Dashboard & Routing)
+
+- `lib/screens/manager_dashboard_screen.dart` — Dashboard terpisah khusus role `manager` (ringkasan metrik, loading, error state, dan akses modul CRUD).
+- `lib/screens/login_screen.dart` — Pengalihan setelah login berdasarkan role pengguna ke dashboard manager atau halaman utama.
+- `lib/utils/app_routes.dart` — Penambahan konstanta route untuk dashboard manager.
+- `lib/main.dart` — Registrasi route dashboard manager pada `MaterialApp`.
+
+> Catatan: periksa `git status` dan `git diff --stat` sebelum commit agar file terdampak lain (seperti `dashboard_screen.dart`, `product_screen.dart`, `splash_screen.dart`, atau `test/login_screen_test.dart`) hanya dicantumkan jika memang ikut diperbaiki[cite: 2, 3, 4].
