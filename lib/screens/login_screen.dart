@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../config/app_config.dart';
 import '../config/app_theme.dart';
@@ -35,19 +35,19 @@ class _LoginScreenState extends State<LoginScreen> {
     super.dispose();
   }
 
-  String _resolveTargetRoute() {
-    // Sesuaikan nama getter/field role di AuthService (mis. currentUser?.role atau role).
-    final dynamic auth = _auth;
-    final String role = (auth.currentUser?.role ?? auth.role ?? '')
-        .toString()
-        .toLowerCase()
-        .trim();
 
-    if (role == 'manager') {
-      return AppRoutes.managerDashboard;
-    }
-    return AppRoutes.home;
+String _resolveTargetRoute() {
+  final String role = (_auth.session?.user.role ?? '')
+      .toLowerCase()
+      .trim();
+
+  if (role == 'manager') {
+    return AppRoutes.managerDashboard;
   }
+
+  return AppRoutes.home;
+}
+
 
   Future<void> _submit() async {
     FocusScope.of(context).unfocus();
