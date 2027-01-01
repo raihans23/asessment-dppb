@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// Gambar produk dari internet (`Image.network`) dengan placeholder,
 /// fallback jika gagal dimuat, dan animasi Hero opsional.

@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// Tampilan pesan gagal memuat data + tombol "Coba Lagi".
 class ErrorView extends StatelessWidget {

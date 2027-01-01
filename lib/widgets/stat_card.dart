@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// Kartu ringkasan angka dengan animasi fade + slide sederhana.
 class StatCard extends StatelessWidget {
